@@ -95,16 +95,22 @@ purrsync
 
 | Key | Action |
 | --- | --- |
-| `up` / `down` | move one line |
-| `left` / `right` | move five lines |
+| `arrow up` / `arrow down` | move the active line one line off the song |
+| `arrow left` / `arrow right` | move it five lines |
+| `g` | go back in sync |
 | `w` | switch the waveform on and off |
 | `r` | fetch the lyrics again |
 | `q` | quit |
 
-The active line moves down with the `interval` from the config while the
-player runs. Press a key to move the active line yourself.
+Purrsync reads the playback position from the player. Synced lyrics from
+lrclib carry a timestamp per line, so the active line follows seeks and
+pauses. If a song only has plain lyrics, the line comes from the position
+and the song length. The `interval` option is used only when no position is
+available.
 
-The waveform is an animation. It does not read the audio stream.
+The waveform reads the sound of your speakers through `parec` (PulseAudio or
+PipeWire). Lines grow on loud parts and fall back on quiet parts. If `parec`
+is missing, the waveform is a plain animation.
 
 Print lyrics without the interface:
 

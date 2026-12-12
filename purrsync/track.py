@@ -9,6 +9,8 @@ class Track:
         self.trackid = None
         self.alignment = alignment
         self.lyrics = []
+        self.times = []
+        self.duration = 0.0
         self.source = None
 
     def __str__(self):
@@ -18,14 +20,18 @@ class Track:
     def track_name(self):
         return self.artist + ' - ' + self.title
 
-    def update(self, artist, title, album, trackid):
+    def update(self, artist, title, album, trackid, duration=0.0):
         self.artist = artist
         self.title = title
         self.album = album
         self.trackid = trackid
+        self.duration = duration
 
     def load(self, source='any', cache=True):
-        self.lyrics, self.source = lyrics.get_lyrics(self.track_name, source, cache)
+        self.lyrics, self.times, self.source = lyrics.get_lyrics(
+            self.track_name, source, cache)
+        if len(self.times) != len(self.lyrics):
+            self.times = []
         return self.lyrics
 
     def get_text(self):

@@ -1,9 +1,11 @@
+import bisect
 import curses
 import math
 import textwrap
 import time
 
 from purrsync import colors
+from purrsync.audio import AudioReader
 
 FRAME = 0.05
 POLL = 0.75
@@ -20,19 +22,25 @@ class Window:
         self.interval = max(0.25, config.get_int('options', 'interval', 1500) / 1000)
         self.alignment = config.get('display', 'alignment', 'center').strip().lower()
         self.waveform = config.get_bool('display', 'show_waveform', False)
+        self.base_line = 0
         self.active_line = 0
+        self.offset = 0
         self.width = 0
         self.rows = []
         self.lines = []
+        self.audio = None
+        self.step_time = time.monotonic()
         self.color = colors.setup(
             config.get('colors', 'inactive', 'dark_gray'),
             config.get('colors', 'active', 'white'))
         self.reload()
+        if self.waveform:
+            self.start_audio()
 
     def reload(self):
         self.lines = list(self.player.track.lyrics) or ['no lyrics yet']
-        self.active_line = min(self.active_line, len(self.lines) - 1)
-        self.active_line = max(self.active_line, 0)
+        self.base_line = min(self.base_line, len(self.lines) - 1)
+        self.offset = 0
         self.width = 0
         self.build_rows()
 
@@ -45,58 +53,95 @@ class Window:
                 rows.append((number, part))
         self.rows = rows or [(0, '')]
 
+    def start_audio(self):
+        if self.audio is None:
+            self.audio = AudioReader()
+            self.audio.start()
+
+    def stop_audio(self):
+        if self.audio is not None:
+            self.audio.stop()
+
     def run(self):
         if self.player.running and not self.player.track.lyrics:
             self.player.refresh()
         curses.curs_set(0)
         self.stdscr.keypad(True)
         self.stdscr.timeout(int(FRAME * 1000))
-        step_time = time.monotonic()
         poll_time = 0.0
 
-        while True:
-            key = self.stdscr.getch()
-            now = time.monotonic()
-            if key in (ord('q'), ord('Q')):
-                break
-            if key == ord('w'):
-                self.waveform = not self.waveform
-            elif key == ord('r'):
-                self.player.refresh(cache=True)
-                self.reload()
-                step_time = now
-            elif key == curses.KEY_UP:
-                self.scroll(-1)
-                step_time = now
-            elif key == curses.KEY_DOWN:
-                self.scroll(1)
-                step_time = now
-            elif key == curses.KEY_LEFT:
-                self.scroll(-STEP)
-                step_time = now
-            elif key == curses.KEY_RIGHT:
-                self.scroll(STEP)
-                step_time = now
-
-            if now - poll_time >= POLL:
-                poll_time = now
-                if self.player.update():
-                    self.active_line = 0
+        try:
+            while True:
+                key = self.stdscr.getch()
+                now = time.monotonic()
+                if key in (ord('q'), ord('Q')):
+                    break
+                if key == ord('w'):
+                    self.waveform = not self.waveform
+                    if self.waveform:
+                        self.start_audio()
+                    else:
+                        self.stop_audio()
+                elif key == ord('r'):
+                    self.player.refresh(cache=True)
                     self.reload()
-                    step_time = now
+                    self.step_time = now
+                elif key == ord('g'):
+                    self.offset = 0
+                elif key == curses.KEY_UP:
+                    self.offset -= 1
+                elif key == curses.KEY_DOWN:
+                    self.offset += 1
+                elif key == curses.KEY_LEFT:
+                    self.offset -= STEP
+                elif key == curses.KEY_RIGHT:
+                    self.offset += STEP
 
-            if self.player.running and now - step_time >= self.interval:
-                steps = int((now - step_time) / self.interval)
-                self.active_line = min(
-                    self.active_line + steps, len(self.lines) - 1)
-                step_time += steps * self.interval
+                if now - poll_time >= POLL:
+                    poll_time = now
+                    if self.player.update():
+                        self.base_line = 0
+                        self.reload()
+                        self.step_time = now
 
-            self.draw(now)
+                self.follow(now)
+                self.draw(now)
+        finally:
+            self.stop_audio()
+            curses.curs_set(1)
 
-        curses.curs_set(1)
+    def follow(self, now):
+        if not self.lines:
+            return
+        line = None
+        if self.player.running:
+            line = self.position_line(self.player.position())
+        if line is None:
+            line = self.timer_line(now)
+        self.base_line = max(0, min(line, len(self.lines) - 1))
+        self.active_line = max(0, min(self.base_line + self.offset, len(self.lines) - 1))
 
-    def scroll(self, step):
-        self.active_line = max(0, min(self.active_line + step, len(self.lines) - 1))
+    def position_line(self, position):
+        if position is None:
+            return None
+        times = self.player.track.times
+        if times:
+            index = bisect.bisect_right(times, position) - 1
+            return max(0, index)
+        duration = self.player.track.duration
+        if duration > 0:
+            ratio = min(0.999, max(0.0, position / duration))
+            return int(ratio * len(self.lines))
+        return None
+
+    def timer_line(self, now):
+        if not self.player.running:
+            return self.base_line
+        if now - self.step_time >= self.interval:
+            steps = int((now - self.step_time) / self.interval)
+            self.step_time += steps * self.interval
+            return self.base_line + steps
+        return self.base_line
 
     def draw(self, now):
         height, width = self.stdscr.getmaxyx()
@@ -148,9 +193,9 @@ class Window:
             self.safe(top + offset, 0, self.place(text, width), attr)
 
     def draw_wave(self, top, rows, width, now):
+        levels = self.levels(now, width)
         for column in range(width - 1):
-            level = self.bar_level(column, width, now)
-            units = level * rows * 8
+            units = levels[column] * rows * 8
             for row in range(rows):
                 value = units - row * 8
                 if value <= 0:
@@ -158,7 +203,15 @@ class Window:
                 block = BLOCKS[min(8, max(1, int(round(value))))]
                 self.safe(top + rows - 1 - row, column, block, colors.accent())
 
-    def bar_level(self, column, width, now):
+    def levels(self, now, width):
+        count = max(1, width - 1)
+        if self.audio is not None and self.audio.active():
+            bands = self.audio.snapshot()
+            size = len(bands)
+            return [bands[min(size - 1, column * size // count)] for column in range(count)]
+        return [self.sine_level(column, width, now) for column in range(count)]
+
+    def sine_level(self, column, width, now):
         if not self.player.running:
             return 0.0
         place = column / max(1, width - 1)
@@ -168,9 +221,11 @@ class Window:
         return min(1.0, abs(value) * (1.0 - 0.35 * place))
 
     def draw_footer(self, height, width):
-        keys = ' q quit  w waveform  r reload  arrows scroll '
+        keys = ' q quit  w waveform  r reload  arrows offset  g sync '
         self.safe(height - 1, 0, self.fit(keys, width), curses.A_REVERSE)
         counter = ' {}/{} '.format(self.active_line + 1, len(self.lines))
+        if self.offset:
+            counter = ' {:+d} '.format(self.offset) + counter
         self.safe(height - 1, max(0, width - len(counter) - 1), counter,
                   curses.A_REVERSE | curses.A_BOLD)
 
