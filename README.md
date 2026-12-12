@@ -25,6 +25,15 @@ pip install "purrsync[mpd] @ git+https://github.com/endclosure/Purrsync"
 `dbus-python` and `requests` are required. `dbus-python` needs the system
 package `libdbus-1-dev` on Debian and Ubuntu.
 
+Arch Linux and other systems with PEP 668 block a system-wide pip install.
+Use a venv that sees the distro `python-dbus` and `python-requests` packages:
+
+```
+python3 -m venv --system-site-packages ~/.local/share/purrsync/venv
+~/.local/share/purrsync/venv/bin/pip install git+https://github.com/endclosure/Purrsync
+ln -sf ~/.local/share/purrsync/venv/bin/purrsync ~/.local/bin/purrsync
+```
+
 ## Config
 
 Purrsync writes its config on the first run:
@@ -59,6 +68,11 @@ mpd_pass =
 | `show_waveform` | `yes` draws the waveform, `no` is the default |
 | `alignment` | `left`, `center` or `right` |
 | `interval` | milliseconds between two lines while the player runs |
+| `source` | `any`, `lrclib` or `lyrics.ovh` |
+
+Lyrics come from [lrclib.net](https://lrclib.net). If that fails, Purrsync
+asks [lyrics.ovh](https://lyrics.ovh). Found lyrics are cached in
+`~/.cache/purrsync`.
 
 ## Colors
 

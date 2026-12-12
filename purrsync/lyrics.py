@@ -7,91 +7,62 @@ import os
 import re
 import requests
 
-SEARCH_URL = 'https://www.google.com/search?q='
-HEADER = {
-    'User-Agent': 'User-Agent: Lynx/2.8.5rel.1 libwww-FM/2.14 SSL-MM/1.4.1 GNUTLS/0.8.12'
-}
-RESULT_CLASS = r'\w{5,7} \w{4,5} \w{5,7}'
 TIMEOUT = 10
+HEADER = {'User-Agent': 'purrsync/1.0 (https://github.com/endclosure/Purrsync)'}
+SEARCH = 'https://lrclib.net/api/search?track_name={}&artist_name={}'
+FALLBACK = 'https://api.lyrics.ovh/v1/{}/{}'
+TIMESTAMP = re.compile(r'^\[\d{1,2}:\d{2}(?:[.:]\d+)?\]\s*')
 
 
-def query(track_name):
-    track_name = re.sub(r'(\[.*\].*)|(\(.*\).*)', '', track_name).strip()
-    return quote(track_name + ' lyrics')
+def split_name(track_name):
+    if ' - ' in track_name:
+        artist, title = track_name.split(' - ', 1)
+        return artist.strip(), title.strip()
+    return '', track_name.strip()
 
 
-def get_html(link, header=None):
+def fetch_json(link):
     try:
-        response = requests.get(link, headers=header or HEADER, timeout=TIMEOUT)
+        response = requests.get(link, headers=HEADER, timeout=TIMEOUT)
         response.raise_for_status()
+        return response.json(), None
     except Exception as error:
         return None, error
-    return response.text, None
 
 
-def _find_link(pattern, html):
-    match = re.search(pattern, html)
-    return match.group(1) if match else None
-
-
-def get_az_html(html):
-    link = _find_link(r'(http[s]?://www\.azlyrics\.com/lyrics(?:.*?))&amp', html)
-    if link is None:
-        return None
-    page, error = get_html(link, {'User-Agent': 'Mozilla/5.0 Firefox/70.0'})
-    return None if error else page
-
-
-def get_genius_html(html):
-    link = _find_link(r'(http[s]?://genius\.com/(?!albums)(?:.*?))&amp', html)
-    if link is None:
-        return None
-    page, error = get_html(link, {})
-    return None if error else page
-
-
-def parse_genius(html):
-    if html is None:
-        return None
-    sections = re.findall(
-        r'<div data-lyrics-container="true" (?:.*?)(>.*?<)/div>', html, re.S)
-    if not sections:
-        return None
-    text = ''
-    for section in sections:
-        section = section.replace('&#x27;', "'")
-        text += '\n'.join(re.findall(r'>([^<]+?)<', section, re.S))
-    text = re.sub(r'\n{2,}', '\n', text)
-    text = text.replace('\n[', '\n\n[').replace('&quot;', '"')
-    return text.split('\n')
-
-
-def parse_azlyrics(html):
-    if html is None:
-        return None
-    found = re.search(
-        r'Sorry about that. -->(.*)(?:<script>(.*))<!-- MxM banner -->', html, re.S)
-    if found is None:
-        return None
-    lines = re.sub(r'<[/]?\w*?>', '', found.group(1)).strip()
-    replace = {'&quot;': '"', '&amp;': '&', '\r': ''}
-    pattern = '|'.join(replace)
-    lines = re.sub(pattern, lambda match: replace[match.group(0)], lines)
-    return lines.split('\n')
-
-
-def parse_google(html):
-    entries = re.findall(
-        r'<div class="{}">([^>]*?)</div>'.format(RESULT_CLASS), html, re.S)
-    if len(entries) < 2:
-        return None
+def plain_lines(text):
     lines = []
-    for entry in entries[1:]:
-        if entry.count('\n') > 2:
-            lines += entry.split('\n')
-    if len(lines) < 5:
-        return None
+    for line in (text or '').splitlines():
+        line = TIMESTAMP.sub('', line).strip()
+        if line:
+            lines.append(line)
     return lines
+
+
+def from_lrclib(artist, title):
+    results, error = fetch_json(SEARCH.format(quote(title), quote(artist)))
+    if error or not results:
+        return None
+    chosen = None
+    for item in results:
+        if not (item.get('plainLyrics') or item.get('syncedLyrics')):
+            continue
+        chosen = item
+        if (title.lower() in item.get('trackName', '').lower()
+                and artist.lower() in item.get('artistName', '').lower()):
+            break
+    if chosen is None:
+        return None
+    return plain_lines(chosen.get('plainLyrics') or chosen.get('syncedLyrics')) or None
+
+
+def from_lyrics_ovh(artist, title):
+    if not artist:
+        return None
+    data, error = fetch_json(FALLBACK.format(quote(artist), quote(title)))
+    if error or not data:
+        return None
+    return plain_lines(data.get('lyrics')) or None
 
 
 def get_filename(track_name):
@@ -102,28 +73,21 @@ def get_filename(track_name):
 
 def get_lyrics(track_name, source='any', cache=True):
     filepath = get_filename(track_name)
-    if not os.path.isdir(CACHE_PATH):
-        os.makedirs(CACHE_PATH)
+    os.makedirs(CACHE_PATH, exist_ok=True)
     if cache and os.path.isfile(filepath):
         with open(filepath, encoding='utf-8') as file:
-            return file.read().splitlines(), 'cache'
+            cached = file.read().splitlines()
+        if cached:
+            return cached, 'cache'
 
-    html, error = get_html(SEARCH_URL + query(track_name))
-    if error:
-        return ['network error: ' + str(error)], source
-
-    sources = (
-        ('google', None, parse_google),
-        ('azlyrics', get_az_html, parse_azlyrics),
-        ('genius', get_genius_html, parse_genius),
-    )
-    for name, page_of, read in sources:
+    artist, title = split_name(track_name)
+    sources = (('lrclib', from_lrclib), ('lyrics.ovh', from_lyrics_ovh))
+    for name, read in sources:
         if source not in ('any', name):
             continue
-        page = page_of(html) if page_of else html
-        lines = read(page)
+        lines = read(artist, title)
         if lines:
             with open(filepath, 'w', encoding='utf-8') as file:
-                file.writelines(line.replace('&amp;', '&') + '\n' for line in lines)
+                file.write('\n'.join(lines) + '\n')
             return lines, name
     return ['lyrics not found for ' + track_name], source
