@@ -1,0 +1,105 @@
+# Purrsync
+
+Lyrics in your terminal. The line you are on glows, the other lines stay dark.
+Add `show_waveform = yes` for a cava-style waveform at the bottom.
+
+```
+        And I would walk five hundred miles
+        And I would walk five hundred more
+    ➜   Just to be the man who walks a thousand miles
+        To fall down at your door
+```
+
+## Install
+
+```
+pip install git+https://github.com/endclosure/Purrsync
+```
+
+With mpd support:
+
+```
+pip install "purrsync[mpd] @ git+https://github.com/endclosure/Purrsync"
+```
+
+`dbus-python` and `requests` are required. `dbus-python` needs the system
+package `libdbus-1-dev` on Debian and Ubuntu.
+
+## Config
+
+Purrsync writes its config on the first run:
+
+```
+~/.config/purrsync/purrsync.cfg
+```
+
+```ini
+[colors]
+inactive = dark_gray
+active = white
+
+[display]
+show_waveform = no
+alignment = center
+
+[options]
+player = spotify
+autoswitch = on
+interval = 1500
+source = any
+mpd_host = 127.0.0.1
+mpd_port = 6600
+mpd_pass =
+```
+
+| Option | Meaning |
+| --- | --- |
+| `inactive` | color of the lines that are not active |
+| `active` | color of the active line, drawn in a brighter tone |
+| `show_waveform` | `yes` draws the waveform, `no` is the default |
+| `alignment` | `left`, `center` or `right` |
+| `interval` | milliseconds between two lines while the player runs |
+
+## Colors
+
+```
+purrsync inactive '#3a3a3a'
+purrsync active white
+purrsync inactive
+```
+
+A color is a name or a hex value. Names: `black`, `dark_gray`, `gray`,
+`light_gray`, `white`, `red`, `orange`, `yellow`, `green`, `cyan`, `blue`,
+`purple`, `magenta`, `pink`. Hex values take the form `#rrggbb` or `#rgb`.
+Run a color command with no value to print the current one.
+
+## Use
+
+```
+purrsync
+```
+
+| Key | Action |
+| --- | --- |
+| `up` / `down` | move one line |
+| `left` / `right` | move five lines |
+| `w` | switch the waveform on and off |
+| `r` | fetch the lyrics again |
+| `q` | quit |
+
+The active line moves down with the `interval` from the config while the
+player runs. Press a key to move the active line yourself.
+
+The waveform is an animation. It does not read the audio stream.
+
+Print lyrics without the interface:
+
+```
+purrsync -t "Artist" "Title"
+```
+
+Show the config path:
+
+```
+purrsync --config
+```

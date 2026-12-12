@@ -1,86 +1,35 @@
-from setuptools import setup, find_packages
-from setuptools.command.install import install
-import os
+from pathlib import Path
 
-from lyrics import __version__, CONFIG_PATH
+from setuptools import find_packages, setup
 
-this_directory = os.path.abspath(os.path.dirname(__file__))
-
-with open(os.path.join(this_directory, 'README.md'), encoding='utf-8') as f:
-    long_description = f.read()
+ROOT = Path(__file__).parent
 
 
-class PostInstallConfigUpdate(install):
-    """Post-installation for config update"""
-
-    def run(self):
-        install.run(self)
-        self.updateConfigFile()
-
-    def updateConfigFile(self):
-        if CONFIG_PATH.exists():
-            from configparser import ConfigParser
-
-            old_config = ConfigParser()
-            old_config.read(CONFIG_PATH)
-
-            new_config = ConfigParser()
-            new_config.read('lyrics/lyrics.cfg')
-
-            skip = True
-
-            for section in old_config.sections():
-                old_keys = {o for o in old_config[section]}
-                new_keys = {n for n in new_config[section]}
-                changes = new_keys ^ old_keys
-
-                if len(changes) == 0:
-                    continue
-                else:
-                    skip = False
-
-                for option in new_keys:
-                    fallback = new_config[section].get(option)
-                    new_config[section][option] = old_config[section].get(option, fallback)
-
-            if not skip:
-                with open(CONFIG_PATH, 'w') as file:
-                    new_config.write(file)
+def read_version():
+    for line in (ROOT / 'purrsync' / '__init__.py').read_text().splitlines():
+        if line.startswith('__version__'):
+            return line.split('=', 1)[1].strip().strip('\'"')
+    raise RuntimeError('version not found')
 
 
 setup(
-    name='lyrics-in-terminal',
-    version=__version__,
-    description='Command Line Lyrics fetcher from mpris media player like Spotify, VLC, Audacious',
-    author='Samarth Jugran',
-    author_email='jugransamarth@gmail.com',
-    license='MIT',
-    long_description=long_description,
+    name='purrsync',
+    version=read_version(),
+    description='Terminal lyrics viewer with a lit active line and an optional waveform',
+    long_description=(ROOT / 'README.md').read_text(encoding='utf-8'),
     long_description_content_type='text/markdown',
-    url='https://github.com/Jugran/lyrics-in-terminal',
+    license='MIT',
     packages=find_packages(),
-    entry_points={
-        'console_scripts': [
-            'lyrics = lyrics.lyrics_in_terminal:main',
-            'lyt = lyrics.lyrics_in_terminal:main'
-        ]
-    },
+    package_data={'purrsync': ['purrsync.cfg']},
+    include_package_data=True,
+    entry_points={'console_scripts': ['purrsync = purrsync.cli:main']},
+    install_requires=['dbus-python', 'requests'],
+    extras_require={'mpd': ['python-mpd2']},
+    python_requires='>=3.8',
     classifiers=[
-        "Programming Language :: Python :: 3",
-        "License :: OSI Approved :: MIT License",
-        "Operating System :: POSIX :: Linux",
+        'Programming Language :: Python :: 3',
+        'License :: OSI Approved :: MIT License',
+        'Operating System :: POSIX :: Linux',
+        'Environment :: Console',
     ],
-    install_requires=[
-        'dbus-python',
-        'requests'
-    ],
-    extras_require={
-        'mpd': ['python-mpd2'],
-        'full': ['python-mpd2']
-    },
-    python_requires='>=3.7',
-    cmdclass={
-        'install': PostInstallConfigUpdate
-    },
-    include_package_data=True
 )
